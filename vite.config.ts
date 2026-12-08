@@ -24,7 +24,8 @@ export default defineConfig(({ mode }) => ({
         mkdirSync(target, { recursive: true });
         cpSync(source, target, {
           recursive: true,
-          filter: (file) => file === source || /\.(wasm|data|binarypb|tflite)$|_solution_.*\.js$/.test(file),
+          filter: (file) => file === source || path.basename(file) === "holistic.js" ||
+            /\.(wasm|data|binarypb|tflite)$|_solution_.*\.js$/.test(file),
         });
       },
     },

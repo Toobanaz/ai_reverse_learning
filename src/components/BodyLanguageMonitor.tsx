@@ -1,5 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
-import { Holistic } from '@mediapipe/holistic';
+import type { Holistic } from '@mediapipe/holistic';
+
+const holisticRoot = import.meta.env.DEV
+  ? 'https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/'
+  : '/mediapipe/holistic/';
+let loadingHolistic: Promise<typeof Holistic> | undefined;
+
+function loadHolistic() {
+  const browser = window as Window & { Holistic?: typeof Holistic };
+  if (typeof browser.Holistic === 'function') return Promise.resolve(browser.Holistic);
+  return loadingHolistic ??= new Promise<typeof Holistic>((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = holisticRoot + 'holistic.js';
+    const fail = () => {
+      script.remove();
+      loadingHolistic = undefined;
+      reject(new Error('Could not load the MediaPipe tracking runtime.'));
+    };
+    script.onerror = fail;
+    script.onload = () => {
+      if (typeof browser.Holistic === 'function') resolve(browser.Holistic);
+      else fail();
+    };
+    document.head.appendChild(script);
+  });
+}
 
 export interface BodyMetrics {
   postureScore: number | null;
@@ -170,11 +195,9 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         if (cancelled) return;
         setStatus('Camera connected. Loading body tracking...');
 
-        const holistic = new Holistic({
-          locateFile: (file) => import.meta.env.DEV
-            ? `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`
-            : `/mediapipe/holistic/${file}`,
-        });
+        const HolisticRuntime = await loadHolistic();
+        if (cancelled) return;
+        const holistic = new HolisticRuntime({ locateFile: (file) => holisticRoot + file });
         holisticRef.current = holistic;
 
         holistic.setOptions({
