@@ -172,7 +172,9 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         setStatus('Camera connected. Loading body tracking...');
 
         const holistic = new Holistic({
-          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`,
+          locateFile: (file) => import.meta.env.DEV
+            ? `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`
+            : `/mediapipe/holistic/${file}`,
         });
         holisticRef.current = holistic;
 
