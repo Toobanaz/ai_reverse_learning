@@ -14,19 +14,22 @@ import uuid
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import jwt
 from dotenv import load_dotenv
-from faster_whisper import WhisperModel
 from flask import Flask, Response, g, jsonify, request, send_from_directory
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-from openai import OpenAI, RateLimitError
+from openai import APIStatusError, OpenAI, RateLimitError
 from pydub import AudioSegment
+from pydub.exceptions import CouldntDecodeError
 from pydub.silence import split_on_silence
 from werkzeug.security import check_password_hash, generate_password_hash
+
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
 
 
 
@@ -404,12 +407,14 @@ def chat_completion(messages: list[dict[str, str]], max_tokens: int) -> str:
         model=LLM_MODEL,
         messages=messages,
         temperature=0,
-        max_tokens=max_tokens,
+        max_tokens=max(2048, max_tokens) if USE_GEMINI else max_tokens,
         response_format={"type": "json_object"},
     )
     return (response.choices[0].message.content or "").strip()
 
 def get_whisper_model() -> WhisperModel:
+    from faster_whisper import WhisperModel
+
     global whisper_model
     with whisper_lock:
         if whisper_model is None:
@@ -669,6 +674,8 @@ def transcribe_audio_only():
             return jsonify({"error": "Uploaded file is empty."}), 400
 
         audio_seg = AudioSegment.from_file(BytesIO(raw_bytes))
+        if len(audio_seg) > 120_000:
+            return jsonify({"error": "Please record no more than two minutes at a time."}), 400
         chunks = split_on_silence(
             audio_seg,
             min_silence_len=500,
@@ -696,6 +703,8 @@ def transcribe_audio_only():
             return jsonify({"error": "No speech detected. Please speak clearly."}), 400
 
         return jsonify({"transcript": transcript})
+    except CouldntDecodeError:
+        return jsonify({"error": "Could not decode this recording. Try recording again or use another browser."}), 400
     except Exception as exc:
         traceback.print_exc()
         return jsonify({"error": "Transcription failed."}), 500
@@ -864,6 +873,9 @@ Return ONLY JSON: {{"questions": ["q1", "q2", "q3"]}}
         return jsonify({"error": f"Unknown mode {mode}"}), 400
     except RateLimitError:
         return jsonify({"error": "AI usage limit reached. Please try again later."}), 429
+    except APIStatusError as exc:
+        app.logger.warning("AI provider returned HTTP %s for model %s", exc.status_code, LLM_MODEL)
+        return jsonify({"error": "AI provider rejected the request. Please ask the site owner to check the server logs."}), 502
     except Exception as exc:
         print("=" * 30)
         print("Caught final exception in analyze_audio")

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera } from '@mediapipe/camera_utils';
 import { Holistic } from '@mediapipe/holistic';
 
 export interface BodyMetrics {
@@ -74,7 +73,6 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const cameraRef = useRef<any>(null);
   const holisticRef = useRef<any>(null);
 
   const startedAtRef = useRef<number>(0);
@@ -98,10 +96,10 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
 
   useEffect(() => {
     let cancelled = false;
+    let frameId = 0;
 
     const stopMonitoring = async () => {
-      cameraRef.current?.stop();
-      cameraRef.current = null;
+      cancelAnimationFrame(frameId);
 
       if (holisticRef.current) {
         await holisticRef.current.close();
@@ -167,9 +165,10 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
 
         video.srcObject = stream;
         await video.play();
+        if (cancelled) return;
 
         const holistic = new Holistic({
-          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${file}`,
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`,
         });
         holisticRef.current = holistic;
 
@@ -339,22 +338,27 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
           onMetricsChange(metrics);
         });
 
-        const camera = new Camera(video, {
-          onFrame: async () => {
-            if (holisticRef.current && videoRef.current) {
-              await holisticRef.current.send({ image: videoRef.current });
-            }
-          },
-          width: 640,
-          height: 360,
-        });
-
-        cameraRef.current = camera;
-        await camera.start();
+        await holistic.send({ image: video });
+        if (cancelled) return;
+        const nextFrame = async () => {
+          if (cancelled) return;
+          try {
+            await holistic.send({ image: video });
+            if (!cancelled) frameId = requestAnimationFrame(nextFrame);
+          } catch {
+            if (cancelled) return;
+            setStatus('Body tracking stopped. Reload to retry.');
+            await stopMonitoring();
+          }
+        };
+        frameId = requestAnimationFrame(nextFrame);
         setStatus('Camera active');
       } catch (error) {
+        if (cancelled) return;
         console.error('Failed to start body language monitoring', error);
-        setStatus('Camera unavailable. Check browser permissions and close other apps using the webcam.');
+        setStatus(error instanceof DOMException && error.name === 'NotAllowedError'
+          ? 'Camera permission denied. Allow it in your browser and reload.'
+          : 'Camera or body tracking could not start. Check camera access and reload.');
         onMetricsChange(null);
         await stopMonitoring();
       }

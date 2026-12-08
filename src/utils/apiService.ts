@@ -102,7 +102,10 @@ export const speechToText = async (audioBlob: Blob): Promise<string> => {
     method: 'POST',
     body: form
   });
-  if (!res.ok) throw new Error('Transcription failed');
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error || `Transcription failed (HTTP ${res.status}).`);
+  }
   const { transcript } = await res.json();
   return transcript;
 };
@@ -129,12 +132,13 @@ export const startRecording = (): Promise<void> => {
 export const stopRecording = (): Promise<Blob> => {
   return new Promise((resolve, reject) => {
     if (!mediaRecorder) return reject(new Error('No active recording'));
-    mediaRecorder.addEventListener('stop', () => {
+    const recorder = mediaRecorder;
+    recorder.addEventListener('stop', () => {
       const blob = new Blob(audioChunks, { type: audioChunks[0]?.type });
+      recorder.stream.getTracks().forEach(t => t.stop());
       resolve(blob);
     });
     mediaRecorder.stop();
-    mediaRecorder.stream.getTracks().forEach(t => t.stop());
     mediaRecorder = null;
   });
 };

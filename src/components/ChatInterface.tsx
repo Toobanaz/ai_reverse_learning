@@ -146,7 +146,7 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
         ...prev,
         {
           id: uuidv4(),
-          content: "Sorry, I'm having trouble processing your request right now. Please try again later.",
+          content: error instanceof Error ? error.message : 'Analysis failed. Please try again.',
           sender: 'ai',
           timestamp: new Date(),
         },

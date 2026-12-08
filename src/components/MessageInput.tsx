@@ -17,6 +17,7 @@ export default function MessageInput({
   mode,
 }: Props) {
   const [text, setText] = useState('')
+  const [recordingError, setRecordingError] = useState('')
   const [isRecording, setIsRecording] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false) // 👈 New state
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -28,30 +29,35 @@ export default function MessageInput({
   }
 
   const toggleRecording = async () => {
+    setRecordingError('')
     if (isRecording) {
       setIsRecording(false)
       setIsTranscribing(true) // 👈 Start loading
       
-      const blob = await stopRecording()
-
       try {
+        const blob = await stopRecording()
         const transcript = await speechToText(blob)
         setText(transcript)
         textareaRef.current?.focus()
       } catch (e) {
         console.error('Transcription error:', e)
-        setText("Sorry—I couldn't transcribe that.")
+        setRecordingError(e instanceof Error ? e.message : 'Transcription failed.')
       } finally {
         setIsTranscribing(false) // 👈 End loading
       }
     } else {
-      await startRecording()
-      setIsRecording(true)
+      try {
+        await startRecording()
+        setIsRecording(true)
+      } catch {
+        setRecordingError('Could not start the microphone. Check browser permissions and try again.')
+      }
     }
   }
 
   return (
     <div className="p-4 border-t bg-white dark:bg-gray-900">
+      {recordingError && <p role="alert" className="mb-2 text-sm text-red-700">{recordingError}</p>}
       <div className="flex items-end space-x-2">
         <div className="flex-grow relative">
           <textarea
