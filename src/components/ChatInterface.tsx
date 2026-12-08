@@ -4,7 +4,7 @@ import MessageBubble from './MessageBubble';
 import MessageInput from './MessageInput';
 import BodyLanguageMonitor, { BodyMetrics } from './BodyLanguageMonitor';
 import { AudienceLevel, Message, Mode } from '../types';
-import { analyzeContent } from '../utils/apiService';
+import { analyzeContent, authenticatedRequest } from '../utils/apiService';
 
 interface ChatInterfaceProps {
   audienceLevel: AudienceLevel;
@@ -40,6 +40,27 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
     setMessages([buildIntroMessage(audienceLevel)]);
     setIsTyping(false);
     setExpandedMessageIds([]);
+    if (!sessionId) return;
+    const controller = new AbortController();
+    const restore = async () => {
+      try {
+        const response = await authenticatedRequest(`/chats/${encodeURIComponent(sessionId)}`, { signal: controller.signal });
+        if (!response.ok) return;
+        const history = await response.json();
+        if (controller.signal.aborted) return;
+        setMessages(current => current.some(message => message.sender === 'user') ? current :
+          history.messages.map((message: { type: string; content: string; timestamp: string }) => ({
+            id: uuidv4(),
+            sender: message.type === 'user' ? 'user' : 'ai',
+            content: message.content,
+            timestamp: new Date(message.timestamp),
+          })));
+      } catch (error) {
+        if (!controller.signal.aborted) console.error('Could not restore chat', error);
+      }
+    };
+    void restore();
+    return () => controller.abort();
   }, [audienceLevel, mode, sessionId]);
 
   useEffect(() => {

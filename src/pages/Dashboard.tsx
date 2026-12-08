@@ -5,10 +5,14 @@ import { DraggableSidebar } from '../components/DraggableSidebar'
 import ChatInterface from '../components/ChatInterface'
 import { AudienceLevel, Mode } from '../types'
 import { useTheme } from '@/contexts/ThemeContext'
+import { authenticatedRequest } from '../utils/apiService'
+
+type SavedChat = { id: string; title: string; mode: Mode; audienceLevel: AudienceLevel }
 
 const Dashboard = () => {
   const [audienceLevel, setAudienceLevel] = useState<AudienceLevel>('Beginner')
   const [mode, setMode] = useState<Mode>('Explain')
+  const [savedChats, setSavedChats] = useState<SavedChat[]>([])
   const { sidebarPosition } = useTheme()
   
 
@@ -23,6 +27,24 @@ const Dashboard = () => {
   const handleNewSession = () => {
     setSessionId(uuidv4());
   };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const response = await authenticatedRequest('/chats', { signal: controller.signal });
+        if (response.ok) setSavedChats(await response.json());
+      } catch (error) {
+        if (!controller.signal.aborted) console.error('Could not load chats', error);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 10000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const getContentStyle = () => {
     switch (sidebarPosition) {
@@ -56,7 +78,21 @@ const Dashboard = () => {
       />
 
       <div className="flex-grow flex flex-col" style={getContentStyle()}>
+        {savedChats.length > 0 && (
+          <select aria-label="Saved sessions" value={savedChats.some(chat => chat.id === sessionId) ? sessionId : ''}
+            onChange={event => {
+              const chat = savedChats.find(item => item.id === event.target.value);
+              if (!chat) return;
+              setAudienceLevel(chat.audienceLevel);
+              setMode(chat.mode);
+              setSessionId(chat.id);
+            }}>
+            <option value="" disabled>Open a saved session</option>
+            {savedChats.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+          </select>
+        )}
         <ChatInterface
+          key={sessionId}
           audienceLevel={audienceLevel}
           mode={mode}
           sessionId={sessionId}         // pass it along

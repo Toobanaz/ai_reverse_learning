@@ -63,6 +63,7 @@ faster-whisper
 filelock
 Flask
 flask-cors
+Flask-Limiter>=3.12,<5
 flatbuffers
 fonttools
 frozenlist

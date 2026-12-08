@@ -16,13 +16,13 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import cv2
 import jwt
-import mediapipe as mp
 from dotenv import load_dotenv
 from faster_whisper import WhisperModel
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, g, jsonify, request, send_from_directory
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 from openai import OpenAI
 from pydub import AudioSegment
 from pydub.silence import split_on_silence
@@ -30,16 +30,22 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 
-logging.basicConfig(filename="debug.log", level=logging.DEBUG)
+logging.basicConfig(level=logging.INFO)
 
-app = Flask(__name__, static_folder="dist", static_url_path="/")
+app = Flask(__name__, static_folder=None)
 CORS(app)
-load_dotenv(override=True)
+load_dotenv()
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
+limiter = Limiter(get_remote_address, app=app, storage_uri="memory://")
 
 JWT_SECRET = os.getenv("JWT_SECRET", "change-me-in-production")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+SERVER_CAMERA = os.getenv("ENABLE_SERVER_CAMERA", "1") == "1"
+if os.getenv("RENDER") and JWT_SECRET == "change-me-in-production":
+    raise RuntimeError("Set JWT_SECRET before deploying")
 
 BASE_DIR = Path(__file__).resolve().parent
+FRONTEND_DIR = BASE_DIR / "dist"
 DB_PATH = os.getenv("DATABASE_PATH", str(BASE_DIR / "app_data.db"))
 
 LLM_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
@@ -48,7 +54,6 @@ LLM_BASE_URL = (os.getenv("OPENAI_BASE_URL") or "").strip()
 
 print("OPENAI_API_KEY set:", bool(LLM_API_KEY))
 print("OPENAI_MODEL:", repr(LLM_MODEL))
-print("API key prefix from app:", LLM_API_KEY[:12] if LLM_API_KEY else None)
 print("Model from app:", LLM_MODEL)
 print("OPENAI_BASE_URL:", repr(LLM_BASE_URL))
 
@@ -69,6 +74,7 @@ def utcnow() -> str:
 def get_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 
@@ -116,6 +122,9 @@ def init_db() -> None:
                 );
                 """
             )
+            columns = conn.execute("PRAGMA table_info(chat_sessions)").fetchall()
+            if not any(column["name"] == "owner_id" for column in columns):
+                conn.execute("ALTER TABLE chat_sessions ADD COLUMN owner_id TEXT")
             conn.commit()
         finally:
             conn.close()
@@ -148,10 +157,10 @@ def create_chat_session(transcript: str, mode: str, audience_level: str, session
             conn.execute(
                 """
                 INSERT OR IGNORE INTO chat_sessions
-                (id, title, mode, audience_level, created_at, last_updated, feedback)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, title, mode, audience_level, created_at, last_updated, feedback, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (session_id, generate_chat_title(transcript), mode, audience_level, now, now, None),
+                (session_id, generate_chat_title(transcript), mode, audience_level, now, now, None, g.user_id),
             )
             conn.commit()
         finally:
@@ -212,14 +221,7 @@ def update_chat_session(session_id: str, message: dict[str, Any], feedback: dict
         try:
             existing = conn.execute("SELECT id FROM chat_sessions WHERE id = ?", (session_id,)).fetchone()
             if existing is None:
-                conn.execute(
-                    """
-                    INSERT INTO chat_sessions
-                    (id, title, mode, audience_level, created_at, last_updated, feedback)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (session_id, "Chat: New session...", "", "", now, now, None),
-                )
+                return
 
             conn.execute(
                 """
@@ -402,9 +404,13 @@ def transcribe_audio_file(path: str) -> str:
     return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
 
 
-mp_holistic = mp.solutions.holistic
-mp_face_mesh = mp.solutions.face_mesh
-mp_drawing = mp.solutions.drawing_utils
+if SERVER_CAMERA:
+    import cv2
+    import mediapipe as mp
+
+    mp_holistic = mp.solutions.holistic
+    mp_face_mesh = mp.solutions.face_mesh
+    mp_drawing = mp.solutions.drawing_utils
 
 cap = None
 frame_lock = threading.Lock()
@@ -588,11 +594,42 @@ Return ONLY JSON: {{"summary": "...", "keyPoints": ["...", "...", "..."]}}
 
 @app.before_request
 def startup_hooks() -> None:
-    init_db()
-    ensure_camera_thread_running()
+    if SERVER_CAMERA:
+        ensure_camera_thread_running()
+    if not request.path.startswith("/api/") or request.endpoint in {"signup", "login"}:
+        return
+    if request.endpoint in {"bodytrack", "bodymetrics"}:
+        if not SERVER_CAMERA:
+            return jsonify({"error": "Use the browser camera monitor."}), 404
+        return
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    try:
+        if scheme.lower() != "bearer":
+            raise jwt.InvalidTokenError()
+        claims = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM], options={"require": ["sub"]})
+        g.user_id = claims["sub"]
+    except jwt.InvalidTokenError:
+        return jsonify({"error": "Please sign in."}), 401
+
+
+def owns_chat(session_id: str) -> bool:
+    conn = get_db()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM chat_sessions WHERE id = ? AND owner_id = ?",
+            (session_id, g.user_id),
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+@app.get("/healthz")
+def health():
+    return jsonify({"status": "ok"})
 
 
 @app.route("/api/transcribe", methods=["POST"])
+@limiter.limit("8 per minute")
 def transcribe_audio_only():
     temp_files: list[str] = []
     try:
@@ -637,7 +674,7 @@ def transcribe_audio_only():
         return jsonify({"transcript": transcript})
     except Exception as exc:
         traceback.print_exc()
-        return jsonify({"error": str(exc)}), 500
+        return jsonify({"error": "Transcription failed."}), 500
     finally:
         for temp_path in temp_files:
             try:
@@ -647,6 +684,7 @@ def transcribe_audio_only():
 
 
 @app.route("/api/analyze", methods=["POST"])
+@limiter.limit("12 per minute")
 def analyze_audio():
     try:
         payload = request.get_json() if request.is_json else {}
@@ -667,6 +705,8 @@ def analyze_audio():
                 session_id=session_id,
             )
 
+        if not owns_chat(session_id):
+            return jsonify({"error": "Session not found"}), 404
         update_chat_session(
             session_id,
             {"type": "user", "content": final_transcript, "timestamp": utcnow()},
@@ -805,7 +845,7 @@ Return ONLY JSON: {{"questions": ["q1", "q2", "q3"]}}
         traceback.print_exc(file=sys.stdout)
         logging.exception("Error in /api/analyze")
         print("=" * 30)
-        return jsonify({"error": "Internal Server Error", "details": str(exc)}), 500
+        return jsonify({"error": "Analysis failed."}), 500
 
 
 @app.route("/api/bodytrack")
@@ -863,11 +903,12 @@ def list_chat_sessions():
         try:
             items = conn.execute(
                 """
-                SELECT id, title, mode, created_at, last_updated
+                SELECT id, title, mode, audience_level, created_at, last_updated
                 FROM chat_sessions
+                WHERE owner_id = ?
                 ORDER BY last_updated DESC
                 LIMIT 20
-                """
+                """, (g.user_id,)
             ).fetchall()
         finally:
             conn.close()
@@ -879,6 +920,7 @@ def list_chat_sessions():
                 "sessionId": item["id"],
                 "title": item["title"],
                 "mode": item["mode"],
+                "audienceLevel": item["audience_level"],
                 "created": item["created_at"],
                 "updated": item["last_updated"],
             }
@@ -889,6 +931,8 @@ def list_chat_sessions():
 
 @app.route("/api/chats/<session_id>", methods=["GET"])
 def get_chat_session(session_id: str):
+    if not owns_chat(session_id):
+        return jsonify({"error": "Session not found"}), 404
     session = get_chat_history(session_id)
     if not session:
         return jsonify({"error": "Session not found"}), 404
@@ -900,7 +944,9 @@ def delete_chat_session(session_id: str):
     with db_lock:
         conn = get_db()
         try:
-            deleted = conn.execute("DELETE FROM chat_sessions WHERE id = ?", (session_id,))
+            deleted = conn.execute("DELETE FROM chat_sessions WHERE id = ? AND owner_id = ?", (session_id, g.user_id))
+            if deleted.rowcount == 0:
+                return jsonify({"error": "Session not found"}), 404
             conn.execute("DELETE FROM chat_messages WHERE session_id = ?", (session_id,))
             conn.execute("DELETE FROM explain_sessions WHERE session_id = ?", (session_id,))
             conn.commit()
@@ -913,6 +959,7 @@ def delete_chat_session(session_id: str):
 
 
 @app.route("/api/signup", methods=["POST"])
+@limiter.limit("5 per minute")
 def signup():
     data = request.get_json() or {}
     email = data.get("email")
@@ -947,6 +994,7 @@ def signup():
 
 
 @app.route("/api/login", methods=["POST"])
+@limiter.limit("10 per minute")
 def login():
     data = request.get_json() or {}
     email = data.get("email")
@@ -985,15 +1033,17 @@ def login():
 @app.route("/", defaults={"path": ""})
 @app.route("/<path:path>")
 def serve_frontend(path: str):
-    target = Path(app.static_folder) / path
-    if path and target.exists():
-        return send_from_directory(app.static_folder, path)
-    return send_from_directory(app.static_folder, "index.html")
+    target = FRONTEND_DIR / path
+    if path and target.is_file():
+        return send_from_directory(FRONTEND_DIR, path)
+    if path.startswith(("api/", "assets/")):
+        return jsonify({"error": "Not found"}), 404
+    return send_from_directory(FRONTEND_DIR, "index.html")
 
 
+
+init_db()
 
 if __name__ == "__main__":
-    init_db()
-    ensure_camera_thread_running()
     port = int(os.environ.get("PORT", 5000))
     app.run(host="0.0.0.0", port=port, debug=True, threaded=False)

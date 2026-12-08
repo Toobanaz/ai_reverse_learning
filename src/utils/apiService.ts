@@ -1,9 +1,17 @@
 import { AudienceLevel, Feedback, Mode } from '../types';
+import { getToken } from './auth';
 
 // Base URL for all API endpoints
-const backendUrl = window.location.hostname === 'localhost'
+const backendUrl = import.meta.env.DEV
   ? 'http://localhost:5000/api'
   : `${window.location.origin}/api`;
+
+export const authenticatedRequest = (path: string, init?: RequestInit) => {
+  const headers = new Headers(init?.headers);
+  const token = getToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return fetch(`${backendUrl}${path}`, { ...init, headers });
+};
 
 /**
  * Signup a new user and receive a JWT token
@@ -66,7 +74,7 @@ export const analyzeContent = async ({
   } else {
     body.message = message;
   }
-  const res = await fetch(`${backendUrl}/analyze`, {
+  const res = await authenticatedRequest('/analyze', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
@@ -90,7 +98,7 @@ export const analyzeContent = async ({
 export const speechToText = async (audioBlob: Blob): Promise<string> => {
   const form = new FormData();
   form.append('audio', audioBlob, 'recorded.wav');
-  const res = await fetch(`${backendUrl}/transcribe`, {
+  const res = await authenticatedRequest('/transcribe', {
     method: 'POST',
     body: form
   });
@@ -122,7 +130,7 @@ export const stopRecording = (): Promise<Blob> => {
   return new Promise((resolve, reject) => {
     if (!mediaRecorder) return reject(new Error('No active recording'));
     mediaRecorder.addEventListener('stop', () => {
-      const blob = new Blob(audioChunks, { type: 'audio/wav' });
+      const blob = new Blob(audioChunks, { type: audioChunks[0]?.type });
       resolve(blob);
     });
     mediaRecorder.stop();
@@ -141,7 +149,7 @@ export const analyzeAudio = async (
 ): Promise<{ transcript: string }> => {
   const formData = new FormData();
   formData.append('audio', audioBlob, 'recorded.wav');
-  const res = await fetch(`${backendUrl}/transcribe`, { method: 'POST', body: formData });
+  const res = await authenticatedRequest('/transcribe', { method: 'POST', body: formData });
   if (!res.ok) throw new Error('Transcription failed');
   return res.json();
 };

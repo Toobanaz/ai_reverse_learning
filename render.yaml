@@ -1,24 +1,21 @@
 services:
   - type: web
-    name: ai-audience-mentor-main
-    env: python
-    plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT
+    name: ai-reverse-learning
+    runtime: docker
+    plan: standard
+    healthCheckPath: /healthz
+    disk:
+      name: app-data
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4o-mini
-      - key: OPENAI_BASE_URL
         sync: false
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_PATH
-        value: /opt/render/project/src/app_data.db
+        value: /var/data/app_data.db
       - key: WHISPER_MODEL_SIZE
         value: base
-      - key: WHISPER_DEVICE
-        value: cpu
-      - key: WHISPER_COMPUTE_TYPE
-        value: int8
+      - key: ENABLE_SERVER_CAMERA
+        value: "0"
