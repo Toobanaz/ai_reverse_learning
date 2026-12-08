@@ -47,8 +47,6 @@ AI Audience Mentor helps you practice explanations and presentations with an AI 
 
 - Node.js 18+
 - Python 3.10+
-- ffmpeg installed and available in PATH  
-  👉 https://www.ffmpeg.org/download.html
 - OpenAI API key (or compatible provider)
 
 ---
@@ -147,7 +145,6 @@ The frontend still uses the same backend routes:
 
 - `/api/signup`
 - `/api/login`
-- `/api/transcribe`
 - `/api/analyze`
 - `/api/chats`
 - `/api/chats/:sessionId`
@@ -156,9 +153,8 @@ The frontend still uses the same backend routes:
 
 ## Notes
 
-- The first Whisper transcription may take longer because the model may need to download locally.
-- If `ffmpeg` is missing, audio transcription can fail or behave inconsistently.
-  Install it from https://www.ffmpeg.org/download.html and make sure it is available on your `PATH`.
+- Voice input requires on-device Web Speech support and a local language pack.
+  If unavailable, type your message. The app never falls back to cloud recognition.
 - SQLite is fine for local development and demos. For multi-user deployment, move persistence to Postgres or another managed database.
 
 ## Future Enhancements
@@ -170,7 +166,7 @@ The frontend still uses the same backend routes:
 # Deploy on Render
 
 Render serves the React build and Flask API from the same HTTPS URL. Visitors
-do not need Python or FFmpeg. The Docker image installs FFmpeg on the server.
+do not need Python or FFmpeg. Audio and camera frames stay on the device.
 
 1. Create a Neon Free project and copy its pooled Postgres connection string with TLS enabled.
 2. In Render, create a Blueprint from this GitHub repository and select the branch containing `render.yaml`.
@@ -180,8 +176,8 @@ do not need Python or FFmpeg. The Docker image installs FFmpeg on the server.
 
 Flask creates the tables in Neon on startup. Existing local SQLite accounts and
 chats are not imported. Local development still uses SQLite if `DATABASE_URL`
-is unset. Render and Neon can sleep when idle. Test Whisper `tiny` on real
-recordings before sharing the URL. Render uses Gemini Flash-Lite; check your
+is unset. Render and Neon can sleep when idle. Test on-device speech recognition
+before sharing the URL. Render uses Gemini Flash-Lite for text coaching; check your
 Google AI Studio free-tier quota and avoid submitting sensitive transcripts.
 For local development, Flask reads the ignored `.env.local` before `.env`
 without overriding environment variables set by the host.

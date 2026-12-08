@@ -5,6 +5,7 @@ import MessageInput from './MessageInput';
 import BodyLanguageMonitor, { BodyMetrics } from './BodyLanguageMonitor';
 import { AudienceLevel, Message, Mode } from '../types';
 import { analyzeContent, authenticatedRequest } from '../utils/apiService';
+import type { VocalMetrics } from '../utils/localSpeech';
 
 interface ChatInterfaceProps {
   audienceLevel: AudienceLevel;
@@ -81,7 +82,7 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
     );
   };
 
-  const handleSendMessage = async (content: string) => {
+  const handleSendMessage = async (content: string, vocalDelivery?: VocalMetrics) => {
     if (!content.trim()) return;
 
     const userMessage: Message = {
@@ -111,6 +112,12 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
         sessionId,
         summarize: isSummarize,
         transcriptSoFar,
+        vocalDelivery,
+        bodyLanguage: bodyMetrics ? {
+          postureScore: bodyMetrics.postureScore,
+          handGestureRate: bodyMetrics.handGestureRate,
+          headNodCount: bodyMetrics.headNodCount,
+        } : undefined,
         message: content,
       });
 

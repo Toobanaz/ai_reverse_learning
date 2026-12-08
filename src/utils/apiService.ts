@@ -1,5 +1,6 @@
 import { AudienceLevel, Feedback, Mode } from '../types';
 import { getToken } from './auth';
+import type { VocalMetrics } from './localSpeech';
 
 // Base URL for all API endpoints
 const backendUrl = import.meta.env.DEV
@@ -54,6 +55,8 @@ interface AnalyzeOpts {
   sessionId: string;
   summarize?: boolean;
   transcriptSoFar?: string;
+  vocalDelivery?: VocalMetrics;
+  bodyLanguage?: { postureScore: number; handGestureRate: number; headNodCount: number };
 }
 
 /**
@@ -65,9 +68,11 @@ export const analyzeContent = async ({
   mode,
   sessionId,
   summarize,
-  transcriptSoFar
+  transcriptSoFar,
+  vocalDelivery,
+  bodyLanguage,
 }: AnalyzeOpts): Promise<{ message: string; feedback: Feedback }> => {
-  const body: any = { audienceLevel, mode, sessionId , message};
+  const body: AnalyzeOpts = { audienceLevel, mode, sessionId, message, vocalDelivery, bodyLanguage };
   if (summarize) {
     body.summarize = true;
     body.transcriptSoFar = transcriptSoFar;
@@ -90,70 +95,4 @@ export const analyzeContent = async ({
     throw new Error(errorMessage);
   }
   return res.json() as Promise<{ message: string; feedback: Feedback }>;
-};
-
-/**
- * Transcribe an audio blob via /transcribe
- */
-export const speechToText = async (audioBlob: Blob): Promise<string> => {
-  const form = new FormData();
-  form.append('audio', audioBlob, 'recorded.wav');
-  const res = await authenticatedRequest('/transcribe', {
-    method: 'POST',
-    body: form
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => null);
-    throw new Error(data?.error || `Transcription failed (HTTP ${res.status}).`);
-  }
-  const { transcript } = await res.json();
-  return transcript;
-};
-
-// -------- Audio Recording Helpers --------
-let mediaRecorder: MediaRecorder | null = null;
-let audioChunks: Blob[] = [];
-
-export const startRecording = (): Promise<void> => {
-  return new Promise((resolve, reject) => {
-    navigator.mediaDevices.getUserMedia({ audio: true })
-      .then(stream => {
-        mediaRecorder = new MediaRecorder(stream);
-        audioChunks = [];
-        mediaRecorder.addEventListener('dataavailable', e => audioChunks.push(e.data));
-        mediaRecorder.addEventListener('start', () => resolve());
-        mediaRecorder.addEventListener('error', err => reject(err));
-        mediaRecorder.start();
-      })
-      .catch(reject);
-  });
-};
-
-export const stopRecording = (): Promise<Blob> => {
-  return new Promise((resolve, reject) => {
-    if (!mediaRecorder) return reject(new Error('No active recording'));
-    const recorder = mediaRecorder;
-    recorder.addEventListener('stop', () => {
-      const blob = new Blob(audioChunks, { type: audioChunks[0]?.type });
-      recorder.stream.getTracks().forEach(t => t.stop());
-      resolve(blob);
-    });
-    mediaRecorder.stop();
-    mediaRecorder = null;
-  });
-};
-
-/**
- * Directly analyze raw audio (just transcription)
- */
-export const analyzeAudio = async (
-  audioBlob: Blob,
-  audienceLevel: AudienceLevel,
-  mode: Mode
-): Promise<{ transcript: string }> => {
-  const formData = new FormData();
-  formData.append('audio', audioBlob, 'recorded.wav');
-  const res = await authenticatedRequest('/transcribe', { method: 'POST', body: formData });
-  if (!res.ok) throw new Error('Transcription failed');
-  return res.json();
 };

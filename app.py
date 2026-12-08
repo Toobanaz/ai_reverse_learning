@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -11,9 +12,8 @@ import time
 import traceback
 import uuid
 from datetime import datetime
-from io import BytesIO
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import Any
 
 import jwt
 from dotenv import load_dotenv
@@ -22,12 +22,8 @@ from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from openai import APIStatusError, OpenAI, RateLimitError
-from pydub import AudioSegment
-from pydub.exceptions import CouldntDecodeError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-if TYPE_CHECKING:
-    from faster_whisper import WhisperModel
 
 
 
@@ -59,14 +55,8 @@ LLM_API_KEY = GEMINI_API_KEY if USE_GEMINI else (os.getenv("OPENAI_API_KEY") or 
 LLM_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite") if USE_GEMINI else (os.getenv("OPENAI_MODEL") or "gpt-4o-mini")
 LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/" if USE_GEMINI else (os.getenv("OPENAI_BASE_URL") or "").strip()
 
-WHISPER_MODEL_SIZE = os.getenv("WHISPER_MODEL_SIZE", "base")
-WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
-WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
-WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE")
 
 db_lock = threading.Lock()
-whisper_lock = threading.Lock()
-whisper_model: WhisperModel | None = None
 
 
 def utcnow() -> str:
@@ -410,37 +400,6 @@ def chat_completion(messages: list[dict[str, str]], max_tokens: int) -> str:
     )
     return (response.choices[0].message.content or "").strip()
 
-def get_whisper_model() -> WhisperModel:
-    from faster_whisper import WhisperModel
-
-    global whisper_model
-    with whisper_lock:
-        if whisper_model is None:
-            whisper_model = WhisperModel(
-                WHISPER_MODEL_SIZE,
-                device=WHISPER_DEVICE,
-                compute_type=WHISPER_COMPUTE_TYPE,
-                cpu_threads=int(os.getenv("WHISPER_CPU_THREADS", "0")),
-            )
-        return whisper_model
-
-
-def transcribe_audio_file(audio: BytesIO) -> str:
-    model = get_whisper_model()
-    segments, _ = model.transcribe(audio, language=WHISPER_LANGUAGE, beam_size=2, vad_filter=False)
-    pieces = []
-    previous_end = None
-    for segment in segments:
-        text = segment.text.strip()
-        if not text:
-            continue
-        if previous_end is not None and segment.start - previous_end >= 0.8:
-            pieces.append("[silence]")
-        pieces.append(text)
-        previous_end = segment.end
-    return " ".join(pieces)
-
-
 if SERVER_CAMERA:
     import cv2
     import mediapipe as mp
@@ -535,7 +494,7 @@ Context:
 
 Tasks:
 1. Detect filler words and hesitation patterns.
-2. Identify [silence] markers as pauses.
+2. Discuss pauses using browser measurements when available; do not infer measured pauses from punctuation.
 3. Analyze structure and propose a clearer outline.
 4. Give specific tips to improve pacing and delivery.
 5. Generate three comprehension questions for a {audience_level} audience.
@@ -665,36 +624,6 @@ def health():
     return jsonify({"status": "ok"})
 
 
-@app.route("/api/transcribe", methods=["POST"])
-@limiter.limit("8 per minute")
-def transcribe_audio_only():
-    try:
-        if "audio" not in request.files:
-            return jsonify({"error": "No audio file uploaded."}), 400
-
-        audio_file = request.files["audio"]
-        if not audio_file.filename:
-            return jsonify({"error": "Empty filename."}), 400
-
-        raw_bytes = audio_file.read()
-        if not raw_bytes:
-            return jsonify({"error": "Uploaded file is empty."}), 400
-
-        audio_seg = AudioSegment.from_file(BytesIO(raw_bytes))
-        if len(audio_seg) > 120_000:
-            return jsonify({"error": "Please record no more than two minutes at a time."}), 400
-        transcript = transcribe_audio_file(BytesIO(raw_bytes))
-        if not transcript:
-            return jsonify({"error": "No speech detected. Please speak clearly."}), 400
-
-        return jsonify({"transcript": transcript})
-    except CouldntDecodeError:
-        return jsonify({"error": "Could not decode this recording. Try recording again or use another browser."}), 400
-    except Exception as exc:
-        traceback.print_exc()
-        return jsonify({"error": "Transcription failed."}), 500
-
-
 @app.route("/api/analyze", methods=["POST"])
 @limiter.limit("12 per minute")
 def analyze_audio():
@@ -704,6 +633,23 @@ def analyze_audio():
         audience_level = payload.get("audienceLevel", "Beginner")
         mode = payload.get("mode", "Presentation")
         final_transcript = payload.get("message", "")
+        fields = {
+            "vocalDelivery": ("activeSeconds", "words", "wordsPerMinute", "pauseCount", "averagePauseSeconds",
+                              "pitchStdDevHz", "pitchRangeSemitones", "energyStdDevDb", "phraseEndDropDb"),
+            "bodyLanguage": ("postureScore", "handGestureRate", "headNodCount"),
+        }
+        delivery = {}
+        for group, names in fields.items():
+            values = payload.get(group)
+            if isinstance(values, dict):
+                metrics = {key: values[key] for key in names if type(values.get(key)) in (float, int)
+                           and -100_000 <= values[key] <= 100_000 and math.isfinite(values[key])}
+                if metrics:
+                    delivery[group] = metrics
+        delivery_context = (
+            "\n\nBrowser-estimated delivery measurements (JSON): " + json.dumps(delivery)
+            if delivery else "\n\nNo delivery measurements available."
+        )
 
         if not session_id:
             return jsonify({"error": "Missing sessionId"}), 400
@@ -811,8 +757,12 @@ Return ONLY JSON: {{"questions": ["q1", "q2", "q3"]}}
         if mode == "Presentation":
             raw = chat_completion(
                 [
-                    {"role": "system", "content": build_presentation_prompt(audience_level, mode)},
-                    {"role": "user", "content": f"Transcript:\n\n{final_transcript}"},
+                    {"role": "system", "content": build_presentation_prompt(audience_level, mode) +
+                     "\nUse available browser estimates to coach pacing, pauses, expressiveness, energy, phrase-end volume, and visible body movement. "
+                     "WPM uses active speech time; pause durations are seconds, pitch uses Hz or semitones, and energy is relative dB, not calibrated loudness. "
+                     "A positive phraseEndDropDb means quieter phrase endings. Body gesture and head nod values are rates per minute. "
+                     "Treat measurements as approximate, skip missing metrics, and never claim to have heard or seen the recording."},
+                    {"role": "user", "content": f"Transcript:\n\n{final_transcript}{delivery_context}"},
                 ],
                 max_tokens=1000,
             )
@@ -1053,7 +1003,7 @@ def serve_frontend(path: str):
     target = FRONTEND_DIR / path
     if path and target.is_file():
         return send_from_directory(FRONTEND_DIR, path)
-    if path.startswith(("api/", "assets/")):
+    if path.startswith(("api/", "assets/", "mediapipe/")):
         return jsonify({"error": "Not found"}), 404
     return send_from_directory(FRONTEND_DIR, "index.html")
 
