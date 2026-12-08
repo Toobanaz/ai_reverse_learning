@@ -174,11 +174,14 @@ do not need Python or FFmpeg. The Docker image installs FFmpeg on the server.
 
 1. Create a Neon Free project and copy its pooled Postgres connection string with TLS enabled.
 2. In Render, create a Blueprint from this GitHub repository and select the branch containing `render.yaml`.
-3. Verify the preview shows a Free web service with no disk. Set `DATABASE_URL` and `OPENAI_API_KEY` in Render, not in GitHub.
+3. Verify the preview shows a Free web service with no disk. Set `DATABASE_URL` and `GEMINI_API_KEY` in Render, not in GitHub.
 4. Once deployed, verify `/healthz`, then test sign-up, transcription, both coaching modes,
    saved sessions, and the camera in Presentation mode. Add the live URL to GitHub.
 
 Flask creates the tables in Neon on startup. Existing local SQLite accounts and
 chats are not imported. Local development still uses SQLite if `DATABASE_URL`
 is unset. Render and Neon can sleep when idle. Test Whisper `tiny` on real
-recordings before sharing the URL. OpenAI API usage is billed separately.
+recordings before sharing the URL. Render uses Gemini Flash-Lite; check your
+Google AI Studio free-tier quota and avoid submitting sensitive transcripts.
+For local development, Flask reads the ignored `.env.local` before `.env`
+without overriding environment variables set by the host.

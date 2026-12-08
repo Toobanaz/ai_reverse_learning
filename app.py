@@ -23,7 +23,7 @@ from flask import Flask, Response, g, jsonify, request, send_from_directory
 from flask_cors import CORS
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 from pydub import AudioSegment
 from pydub.silence import split_on_silence
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -34,6 +34,7 @@ logging.basicConfig(level=logging.INFO)
 
 app = Flask(__name__, static_folder=None)
 CORS(app)
+load_dotenv(Path(__file__).with_name(".env.local"))
 load_dotenv()
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 limiter = Limiter(get_remote_address, app=app, storage_uri="memory://")
@@ -51,14 +52,11 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if os.getenv("RENDER") and not DATABASE_URL:
     raise RuntimeError("Set DATABASE_URL to your Neon Postgres connection string")
 
-LLM_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
-LLM_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
-LLM_BASE_URL = (os.getenv("OPENAI_BASE_URL") or "").strip()
-
-print("OPENAI_API_KEY set:", bool(LLM_API_KEY))
-print("OPENAI_MODEL:", repr(LLM_MODEL))
-print("Model from app:", LLM_MODEL)
-print("OPENAI_BASE_URL:", repr(LLM_BASE_URL))
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
+USE_GEMINI = bool(GEMINI_API_KEY) or os.getenv("LLM_PROVIDER") == "gemini"
+LLM_API_KEY = GEMINI_API_KEY if USE_GEMINI else (os.getenv("OPENAI_API_KEY") or "").strip()
+LLM_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite") if USE_GEMINI else (os.getenv("OPENAI_MODEL") or "gpt-4o-mini")
+LLM_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/" if USE_GEMINI else (os.getenv("OPENAI_BASE_URL") or "").strip()
 
 WHISPER_MODEL_SIZE = os.getenv("WHISPER_MODEL_SIZE", "base")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
@@ -373,7 +371,7 @@ def update_explain_session(session_id: str, update_data: dict[str, Any]) -> None
 
 def get_llm_client() -> OpenAI:
     if not LLM_API_KEY:
-        raise RuntimeError("OPENAI_API_KEY is not configured.")
+        raise RuntimeError("The configured AI provider's API key is missing.")
 
     kwargs: dict[str, Any] = {"api_key": LLM_API_KEY}
 
@@ -402,21 +400,14 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 def chat_completion(messages: list[dict[str, str]], max_tokens: int) -> str:
     client = get_llm_client()
 
-    print("Calling model:", LLM_MODEL)
-    print("Base URL:", repr(LLM_BASE_URL))
-    print("API key present:", bool(LLM_API_KEY))
-
-    try:
-        response = client.chat.completions.create(
-            model=LLM_MODEL,
-            messages=messages,
-            temperature=0,
-            max_tokens=max_tokens,
-        )
-        return (response.choices[0].message.content or "").strip()
-    except Exception as e:
-        print("chat_completion failed:", repr(e))
-        raise
+    response = client.chat.completions.create(
+        model=LLM_MODEL,
+        messages=messages,
+        temperature=0,
+        max_tokens=max_tokens,
+        response_format={"type": "json_object"},
+    )
+    return (response.choices[0].message.content or "").strip()
 
 def get_whisper_model() -> WhisperModel:
     global whisper_model
@@ -871,6 +862,8 @@ Return ONLY JSON: {{"questions": ["q1", "q2", "q3"]}}
             )
 
         return jsonify({"error": f"Unknown mode {mode}"}), 400
+    except RateLimitError:
+        return jsonify({"error": "AI usage limit reached. Please try again later."}), 429
     except Exception as exc:
         print("=" * 30)
         print("Caught final exception in analyze_audio")
