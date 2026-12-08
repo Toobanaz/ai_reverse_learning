@@ -93,6 +93,8 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
   const nodStateRef = useRef<'neutral' | 'down'>('neutral');
 
   const [status, setStatus] = useState('Camera idle');
+  const [enabled, setEnabled] = useState(false);
+  const [tracking, setTracking] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,10 +103,8 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
     const stopMonitoring = async () => {
       cancelAnimationFrame(frameId);
 
-      if (holisticRef.current) {
-        await holisticRef.current.close();
-        holisticRef.current = null;
-      }
+      const holistic = holisticRef.current;
+      holisticRef.current = null;
 
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
@@ -119,9 +119,11 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         const ctx = canvas.getContext('2d');
         ctx?.clearRect(0, 0, canvas.width, canvas.height);
       }
+      if (holistic) await holistic.close().catch(() => undefined);
     };
 
-    if (!active) {
+    setTracking(false);
+    if (!active || !enabled) {
       setStatus('Camera idle');
       onMetricsChange(null);
       void stopMonitoring();
@@ -132,8 +134,9 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
       try {
         setStatus('Requesting camera access...');
 
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('Open the HTTPS site in a browser with camera support.');
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 360, facingMode: 'user' },
+          video: { width: { ideal: 640 }, height: { ideal: 360 }, facingMode: { ideal: 'user' } },
           audio: false,
         });
 
@@ -166,6 +169,7 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         video.srcObject = stream;
         await video.play();
         if (cancelled) return;
+        setStatus('Camera connected. Loading body tracking...');
 
         const holistic = new Holistic({
           locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/${file}`,
@@ -173,14 +177,15 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         holisticRef.current = holistic;
 
         holistic.setOptions({
-          modelComplexity: 1,
+          modelComplexity: 0,
           smoothLandmarks: true,
-          refineFaceLandmarks: true,
+          refineFaceLandmarks: false,
           minDetectionConfidence: 0.5,
           minTrackingConfidence: 0.5,
         });
 
         holistic.onResults((results: any) => {
+          if (cancelled) return;
           if (!canvasRef.current || !videoRef.current) return;
 
           const ctx = canvasRef.current.getContext('2d');
@@ -340,6 +345,7 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
 
         await holistic.send({ image: video });
         if (cancelled) return;
+        setTracking(true);
         const nextFrame = async () => {
           if (cancelled) return;
           try {
@@ -347,8 +353,8 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
             if (!cancelled) frameId = requestAnimationFrame(nextFrame);
           } catch {
             if (cancelled) return;
-            setStatus('Body tracking stopped. Reload to retry.');
-            await stopMonitoring();
+            setTracking(false);
+            setStatus('Body tracking stopped. Turn the camera off and back on to retry.');
           }
         };
         frameId = requestAnimationFrame(nextFrame);
@@ -357,10 +363,11 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         if (cancelled) return;
         console.error('Failed to start body language monitoring', error);
         setStatus(error instanceof DOMException && error.name === 'NotAllowedError'
-          ? 'Camera permission denied. Allow it in your browser and reload.'
-          : 'Camera or body tracking could not start. Check camera access and reload.');
+          ? 'Camera permission denied. Allow it in your browser and retry.'
+          : streamRef.current
+            ? 'Camera opened, but body tracking could not start. Turn it off and back on to retry.'
+            : 'Camera could not open. Check device access and try again.');
         onMetricsChange(null);
-        await stopMonitoring();
       }
     };
 
@@ -370,13 +377,16 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
       cancelled = true;
       void stopMonitoring();
     };
-  }, [active, onMetricsChange]);
+  }, [active, enabled, onMetricsChange]);
 
   return (
     <div className="flex flex-col gap-2">
+      <button type="button" className="rounded border px-2 py-1 text-sm" onClick={() => setEnabled(value => !value)}>
+        {enabled ? 'Turn off camera' : 'Turn on camera'}
+      </button>
       <div className="relative overflow-hidden rounded-md bg-slate-950">
-        <video ref={videoRef} className="hidden" autoPlay muted playsInline />
-        <canvas ref={canvasRef} className="block h-48 w-full object-cover" />
+        <video ref={videoRef} className={tracking ? 'absolute h-px w-px opacity-0' : 'block h-48 w-full object-contain'} autoPlay muted playsInline />
+        <canvas ref={canvasRef} className={tracking ? 'block h-48 w-full object-contain' : 'hidden'} />
       </div>
       <p className="text-xs text-gray-500">{status}</p>
     </div>

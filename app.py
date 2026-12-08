@@ -6,7 +6,6 @@ import os
 import re
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -25,7 +24,6 @@ from flask_limiter.util import get_remote_address
 from openai import APIStatusError, OpenAI, RateLimitError
 from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
-from pydub.silence import split_on_silence
 from werkzeug.security import check_password_hash, generate_password_hash
 
 if TYPE_CHECKING:
@@ -427,10 +425,20 @@ def get_whisper_model() -> WhisperModel:
         return whisper_model
 
 
-def transcribe_audio_file(path: str) -> str:
+def transcribe_audio_file(audio: BytesIO) -> str:
     model = get_whisper_model()
-    segments, _ = model.transcribe(path, language=WHISPER_LANGUAGE, vad_filter=True)
-    return " ".join(segment.text.strip() for segment in segments if segment.text.strip()).strip()
+    segments, _ = model.transcribe(audio, language=WHISPER_LANGUAGE, beam_size=2, vad_filter=False)
+    pieces = []
+    previous_end = None
+    for segment in segments:
+        text = segment.text.strip()
+        if not text:
+            continue
+        if previous_end is not None and segment.start - previous_end >= 0.8:
+            pieces.append("[silence]")
+        pieces.append(text)
+        previous_end = segment.end
+    return " ".join(pieces)
 
 
 if SERVER_CAMERA:
@@ -660,7 +668,6 @@ def health():
 @app.route("/api/transcribe", methods=["POST"])
 @limiter.limit("8 per minute")
 def transcribe_audio_only():
-    temp_files: list[str] = []
     try:
         if "audio" not in request.files:
             return jsonify({"error": "No audio file uploaded."}), 400
@@ -676,29 +683,7 @@ def transcribe_audio_only():
         audio_seg = AudioSegment.from_file(BytesIO(raw_bytes))
         if len(audio_seg) > 120_000:
             return jsonify({"error": "Please record no more than two minutes at a time."}), 400
-        chunks = split_on_silence(
-            audio_seg,
-            min_silence_len=500,
-            silence_thresh=audio_seg.dBFS - 16,
-            keep_silence=250,
-        )
-
-        if not chunks:
-            chunks = [audio_seg]
-
-        pieces: list[str] = []
-        for index, chunk in enumerate(chunks):
-            with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as temp_file:
-                temp_path = temp_file.name
-            temp_files.append(temp_path)
-            chunk.export(temp_path, format="wav")
-            text = transcribe_audio_file(temp_path)
-            if text:
-                pieces.append(text)
-            if index < len(chunks) - 1:
-                pieces.append("[silence]")
-
-        transcript = " ".join(pieces).strip()
+        transcript = transcribe_audio_file(BytesIO(raw_bytes))
         if not transcript:
             return jsonify({"error": "No speech detected. Please speak clearly."}), 400
 
@@ -708,12 +693,6 @@ def transcribe_audio_only():
     except Exception as exc:
         traceback.print_exc()
         return jsonify({"error": "Transcription failed."}), 500
-    finally:
-        for temp_path in temp_files:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
 
 
 @app.route("/api/analyze", methods=["POST"])
