@@ -7,3 +7,4 @@ openai>=1.68,<3
 pydub==0.25.1
 PyJWT>=2.10,<3
 python-dotenv>=1,<2
+psycopg[binary]>=3.2,<4

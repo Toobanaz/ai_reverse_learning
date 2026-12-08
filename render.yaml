@@ -2,20 +2,18 @@ services:
   - type: web
     name: ai-reverse-learning
     runtime: docker
-    plan: standard
+    plan: free
     healthCheckPath: /healthz
-    disk:
-      name: app-data
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: OPENAI_API_KEY
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: DATABASE_PATH
-        value: /var/data/app_data.db
+      - key: DATABASE_URL
+        sync: false
       - key: WHISPER_MODEL_SIZE
-        value: base
+        value: tiny
+      - key: WHISPER_CPU_THREADS
+        value: "1"
       - key: ENABLE_SERVER_CAMERA
         value: "0"

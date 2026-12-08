@@ -172,11 +172,13 @@ The frontend still uses the same backend routes:
 Render serves the React build and Flask API from the same HTTPS URL. Visitors
 do not need Python or FFmpeg. The Docker image installs FFmpeg on the server.
 
-1. In Render, create a Blueprint from this GitHub repository and select the branch containing `render.yaml`.
-2. Review the paid web service and persistent disk before approving deployment.
-3. Set `OPENAI_API_KEY` in Render. Do not add it to the repository.
+1. Create a Neon Free project and copy its pooled Postgres connection string with TLS enabled.
+2. In Render, create a Blueprint from this GitHub repository and select the branch containing `render.yaml`.
+3. Verify the preview shows a Free web service with no disk. Set `DATABASE_URL` and `OPENAI_API_KEY` in Render, not in GitHub.
 4. Once deployed, verify `/healthz`, then test sign-up, transcription, both coaching modes,
    saved sessions, and the camera in Presentation mode. Add the live URL to GitHub.
 
-This deployment starts with a new SQLite database on the persistent disk.
-Older local chats without an assigned owner are not exposed to signed-in users.
+Flask creates the tables in Neon on startup. Existing local SQLite accounts and
+chats are not imported. Local development still uses SQLite if `DATABASE_URL`
+is unset. Render and Neon can sleep when idle. Test Whisper `tiny` on real
+recordings before sharing the URL. OpenAI API usage is billed separately.
