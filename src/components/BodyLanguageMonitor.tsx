@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Holistic } from '@mediapipe/holistic';
 
 export interface BodyMetrics {
-  postureScore: number;
+  postureScore: number | null;
+  cameraFacingScore: number | null;
   handGestureRate: number;
   headNodCount: number;
   suggestions: string[];
@@ -38,13 +39,15 @@ const smoothValue = (prev: number | null, next: number, alpha = LANDMARK_SMOOTHI
 };
 
 const buildSuggestions = (
-  postureScore: number,
+  postureScore: number | null,
   handGestureRate: number,
   headNodCount: number
 ) => {
   const suggestions: string[] = [];
 
-  if (postureScore < 60) {
+  if (postureScore === null) {
+    suggestions.push('Center your face and keep both shoulders visible for posture feedback.');
+  } else if (postureScore < 60) {
     suggestions.push('Sit or stand taller, keep your shoulders level, and center your head.');
   } else if (postureScore < 80) {
     suggestions.push('Your posture is decent, but try to stay a little more upright and balanced.');
@@ -78,8 +81,6 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
   const startedAtRef = useRef<number>(0);
   const gestureCountRef = useRef<number>(0);
   const nodCountRef = useRef<number>(0);
-  const postureSamplesRef = useRef<number>(0);
-  const postureTotalRef = useRef<number>(0);
 
   const lastGestureAtRef = useRef<number>(0);
   const lastNodAtRef = useRef<number>(0);
@@ -94,11 +95,12 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
 
   const [status, setStatus] = useState('Camera idle');
   const [enabled, setEnabled] = useState(false);
-  const [tracking, setTracking] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     let frameId = 0;
+    let lastMetricAt = 0;
+    let lastVideoTime = -1;
 
     const stopMonitoring = async () => {
       cancelAnimationFrame(frameId);
@@ -122,7 +124,6 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
       if (holistic) await holistic.close().catch(() => undefined);
     };
 
-    setTracking(false);
     if (!active || !enabled) {
       setStatus('Camera idle');
       onMetricsChange(null);
@@ -149,8 +150,6 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         startedAtRef.current = Date.now();
         gestureCountRef.current = 0;
         nodCountRef.current = 0;
-        postureSamplesRef.current = 0;
-        postureTotalRef.current = 0;
         lastGestureAtRef.current = 0;
         lastNodAtRef.current = 0;
 
@@ -195,14 +194,23 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
 
           const width = videoRef.current.videoWidth || 640;
           const height = videoRef.current.videoHeight || 360;
-          canvasRef.current.width = width;
-          canvasRef.current.height = height;
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
 
           ctx.save();
           ctx.clearRect(0, 0, width, height);
-          ctx.drawImage(results.image, 0, 0, width, height);
 
           const now = Date.now();
+          let postureScore: number | null = null;
+          let cameraFacingScore: number | null = null;
+          const face = results.faceLandmarks;
+          if (face?.[1] && face[33] && face[263]) {
+            const eyeMid = midpoint(face[33], face[263]);
+            const eyeSpan = distance2D(face[33], face[263]);
+            if (eyeSpan > .03) {
+              cameraFacingScore = Math.round(clamp(100 - 220 * Math.abs(face[1].x - eyeMid.x) / eyeSpan, 0, 100));
+            }
+          }
 
           // ------------------------
           // SMARTER POSTURE SCORING
@@ -215,23 +223,24 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
             const leftHip = pose[23];
             const rightHip = pose[24];
 
-            if (leftShoulder && rightShoulder && leftHip && rightHip && nose) {
+            if ([leftShoulder, rightShoulder, nose].every(point => point && (point.visibility ?? 1) >= .5)) {
               const shoulderMid = midpoint(leftShoulder, rightShoulder);
-              const hipMid = midpoint(leftHip, rightHip);
+              const hipMid = [leftHip, rightHip].every(point => point && (point.visibility ?? 0) >= .65)
+                ? midpoint(leftHip, rightHip) : null;
 
               const shoulderTilt = Math.abs(leftShoulder.y - rightShoulder.y); // smaller is better
-              const torsoOffsetX = Math.abs(shoulderMid.x - hipMid.x); // smaller is better
+              const torsoOffsetX = hipMid ? Math.abs(shoulderMid.x - hipMid.x) : 0;
               const headOffsetX = Math.abs(nose.x - shoulderMid.x); // centered head is better
 
               const shoulderScore = clamp(100 - (shoulderTilt / 0.10) * 100, 0, 100);
               const torsoScore = clamp(100 - (torsoOffsetX / 0.12) * 100, 0, 100);
               const headScore = clamp(100 - (headOffsetX / 0.10) * 100, 0, 100);
 
-              const posture =
-                Math.round(shoulderScore * 0.45 + torsoScore * 0.35 + headScore * 0.20);
+              const posture = Math.round(hipMid
+                ? shoulderScore * .45 + torsoScore * .35 + headScore * .20
+                : shoulderScore * .65 + headScore * .35);
 
-              postureSamplesRef.current += 1;
-              postureTotalRef.current += posture;
+              postureScore = posture;
 
               ctx.strokeStyle = posture > 75 ? '#10b981' : posture > 55 ? '#f59e0b' : '#ef4444';
               ctx.lineWidth = 3;
@@ -240,10 +249,12 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
               ctx.lineTo(rightShoulder.x * width, rightShoulder.y * height);
               ctx.stroke();
 
-              ctx.beginPath();
-              ctx.moveTo(shoulderMid.x * width, shoulderMid.y * height);
-              ctx.lineTo(hipMid.x * width, hipMid.y * height);
-              ctx.stroke();
+              if (hipMid) {
+                ctx.beginPath();
+                ctx.moveTo(shoulderMid.x * width, shoulderMid.y * height);
+                ctx.lineTo(hipMid.x * width, hipMid.y * height);
+                ctx.stroke();
+              }
             }
 
             // ------------------------
@@ -324,50 +335,54 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
           ctx.font = '14px sans-serif';
 
           const elapsedMinutes = Math.max((now - startedAtRef.current) / 60000, 1 / 60);
-          const postureScore = postureSamplesRef.current
-            ? Math.round(postureTotalRef.current / postureSamplesRef.current)
-            : 0;
           const handGestureRate = Math.round(gestureCountRef.current / elapsedMinutes);
           const headNodCount = Math.round(nodCountRef.current / elapsedMinutes);
 
           const metrics: BodyMetrics = {
             postureScore,
+            cameraFacingScore,
             handGestureRate,
             headNodCount,
             suggestions: buildSuggestions(postureScore, handGestureRate, headNodCount),
           };
 
-          ctx.fillText(`Posture: ${metrics.postureScore}%`, 24, 36);
+          ctx.fillText(`Posture: ${postureScore === null ? 'not visible' : postureScore + '/100'}`, 24, 36);
           ctx.fillText(`Gestures/min: ${metrics.handGestureRate}`, 24, 56);
           ctx.fillText(`Nods/min: ${metrics.headNodCount}`, 24, 76);
           ctx.restore();
 
-          onMetricsChange(metrics);
+          if (now - lastMetricAt >= 350) {
+            lastMetricAt = now;
+            onMetricsChange(metrics);
+            setStatus(postureScore === null ? 'Tracking active. Move back until both shoulders are visible.' : 'Tracking active');
+          }
         });
 
         await holistic.send({ image: video });
         if (cancelled) return;
-        setTracking(true);
         const nextFrame = async () => {
           if (cancelled) return;
           try {
-            await holistic.send({ image: video });
+            if (video.readyState >= 2 && video.currentTime !== lastVideoTime) {
+              lastVideoTime = video.currentTime;
+              await holistic.send({ image: video });
+            }
             if (!cancelled) frameId = requestAnimationFrame(nextFrame);
           } catch {
             if (cancelled) return;
-            setTracking(false);
+            onMetricsChange(null);
+            canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
             setStatus('Body tracking stopped. Turn the camera off and back on to retry.');
           }
         };
         frameId = requestAnimationFrame(nextFrame);
-        setStatus('Camera active');
       } catch (error) {
         if (cancelled) return;
         console.error('Failed to start body language monitoring', error);
         setStatus(error instanceof DOMException && error.name === 'NotAllowedError'
           ? 'Camera permission denied. Allow it in your browser and retry.'
           : streamRef.current
-            ? 'Camera opened, but body tracking could not start. Turn it off and back on to retry.'
+            ? `Camera opened, but tracking failed${error instanceof Error ? ': ' + error.message.slice(0, 150) : '.'} Try a browser with WebGL enabled.`
             : 'Camera could not open. Check device access and try again.');
         onMetricsChange(null);
       }
@@ -387,8 +402,8 @@ const BodyLanguageMonitor = ({ active, onMetricsChange }: BodyLanguageMonitorPro
         {enabled ? 'Turn off camera' : 'Turn on camera'}
       </button>
       <div className="relative overflow-hidden rounded-md bg-slate-950">
-        <video ref={videoRef} className={tracking ? 'absolute h-px w-px opacity-0' : 'block h-48 w-full object-contain'} autoPlay muted playsInline />
-        <canvas ref={canvasRef} className={tracking ? 'block h-48 w-full object-contain' : 'hidden'} />
+        <video ref={videoRef} className="block h-48 w-full object-contain" autoPlay muted playsInline />
+        <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />
       </div>
       <p className="text-xs text-gray-500">{status}</p>
     </div>

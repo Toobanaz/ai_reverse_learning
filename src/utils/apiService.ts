@@ -56,7 +56,7 @@ interface AnalyzeOpts {
   summarize?: boolean;
   transcriptSoFar?: string;
   vocalDelivery?: VocalMetrics;
-  bodyLanguage?: { postureScore: number; handGestureRate: number; headNodCount: number };
+  bodyLanguage?: { postureScore: number | null; cameraFacingScore?: number | null; handGestureRate: number; headNodCount: number };
 }
 
 /**

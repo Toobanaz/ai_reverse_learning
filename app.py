@@ -636,7 +636,7 @@ def analyze_audio():
         fields = {
             "vocalDelivery": ("activeSeconds", "words", "wordsPerMinute", "pauseCount", "averagePauseSeconds",
                               "pitchStdDevHz", "pitchRangeSemitones", "energyStdDevDb", "phraseEndDropDb"),
-            "bodyLanguage": ("postureScore", "handGestureRate", "headNodCount"),
+            "bodyLanguage": ("postureScore", "cameraFacingScore", "handGestureRate", "headNodCount"),
         }
         delivery = {}
         for group, names in fields.items():
@@ -761,6 +761,7 @@ Return ONLY JSON: {{"questions": ["q1", "q2", "q3"]}}
                      "\nUse available browser estimates to coach pacing, pauses, expressiveness, energy, phrase-end volume, and visible body movement. "
                      "WPM uses active speech time; pause durations are seconds, pitch uses Hz or semitones, and energy is relative dB, not calibrated loudness. "
                      "A positive phraseEndDropDb means quieter phrase endings. Body gesture and head nod values are rates per minute. "
+                     "Camera-facing alignment estimates head direction, not eye contact. "
                      "Treat measurements as approximate, skip missing metrics, and never claim to have heard or seen the recording."},
                     {"role": "user", "content": f"Transcript:\n\n{final_transcript}{delivery_context}"},
                 ],

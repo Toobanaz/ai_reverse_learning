@@ -115,6 +115,7 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
         vocalDelivery,
         bodyLanguage: bodyMetrics ? {
           postureScore: bodyMetrics.postureScore,
+          cameraFacingScore: bodyMetrics.cameraFacingScore,
           handGestureRate: bodyMetrics.handGestureRate,
           headNodCount: bodyMetrics.headNodCount,
         } : undefined,
@@ -177,7 +178,8 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
             <h5 className="text-sm font-medium mb-2">Analytics & Suggestions</h5>
             {bodyMetrics ? (
               <ul className="text-sm space-y-1">
-                <li>Posture: {bodyMetrics.postureScore}% upright</li>
+                <li>Posture estimate: {bodyMetrics.postureScore === null ? 'Shoulders not visible' : `${bodyMetrics.postureScore}/100`}</li>
+                <li>Camera-facing alignment: {bodyMetrics.cameraFacingScore === null ? 'Face not visible' : `${bodyMetrics.cameraFacingScore}/100`} (not eye contact)</li>
                 <li>Hand gestures: {bodyMetrics.handGestureRate} /min</li>
                 <li>Head nods: {bodyMetrics.headNodCount} /min</li>
                 {bodyMetrics.suggestions.map((suggestion, index) => (
@@ -185,7 +187,7 @@ const ChatInterface = ({ audienceLevel, mode, sessionId }: ChatInterfaceProps) =
                 ))}
               </ul>
             ) : (
-              <p className="text-xs text-gray-500">Enable camera access to start body analysis.</p>
+              <p className="text-xs text-gray-500">Body metrics appear when tracking detects your face and shoulders. WPM uses the mic and appears after you stop speaking.</p>
             )}
           </div>
         </div>
