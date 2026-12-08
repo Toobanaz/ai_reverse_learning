@@ -1,183 +1,49 @@
-# 🚀 AI Audience Mentor
+# AI Reverse Learning
 
-AI Audience Mentor helps you practice explanations and presentations with an AI audience that adapts to **beginner, intermediate, or expert listeners**. It simulates real audience behavior and provides intelligent feedback on your delivery, clarity, and engagement.
+**[Try the live demo](https://ai-reverse-learning.onrender.com/)**. No installation required. The first visit may take about a minute if Render has gone to sleep.
 
----
+Practice with an AI audience at Beginner, Intermediate, or Expert level.
 
-# 🧠 Core Features
+- **Explain Mode:** Teach a topic in your own words. The AI asks follow-up questions to test your understanding and help you explain it more clearly.
+- **Presentation Mode:** Rehearse a talk and get feedback on clarity, structure, and delivery. Use the app's mic for estimated speaking pace, pauses, pitch, and energy. Turn on the camera for estimated posture, gestures, head movement, and camera-facing alignment. Camera-facing alignment is not an eye-contact measurement.
 
-- 💬 **ChatGPT-style interface** — clean and intuitive UI
-- 🎯 **Audience Level Selection** — Beginner / Intermediate / Expert
-- 🧑‍🏫 **Two Modes**
-  - **Explain Mode** → teach concepts and get feedback
-  - **Presentation Mode** → practice delivery and communication
-- 🎤 **Voice Input** — speak naturally, get transcription + analysis
-- 📊 **Detailed Feedback** — clarity, pacing, confidence insights
-- ❓ **AI-generated Questions** — audience-specific questioning
-- 🧍 **Body Language Tracking** — posture & gesture analysis using MediaPipe
+## Browser Requirements
 
----
+- Typing and AI feedback work without a microphone or camera.
+- Voice input requires a browser with **on-device Web Speech recognition**, a supported language pack, and microphone permission. If unavailable, type your message. There is no cloud speech fallback. Use the app's mic button, not keyboard dictation, to collect delivery metrics.
+- Body tracking requires camera permission and a browser that can run MediaPipe's WebAssembly and WebGL runtime. Use HTTPS or localhost and keep your face and shoulders in frame.
+- Audio and camera frames stay on your device. When you send a message, the app sends the text and available numeric delivery estimates for AI coaching.
 
-# 🏗️ Tech Stack
+## Local Development
 
-## Frontend
+**Prerequisites:** Node.js 22 with npm, Python 3.11 recommended (matching Render), and a Gemini API key for AI feedback. SQLite is used locally by default. Neon, FFmpeg, Whisper, and a separate OpenAI key are not required for this setup.
 
-- Vite
-- React
-- TypeScript
-- Tailwind CSS
-
-## Backend
-
-- Flask
-
-## AI & Processing
-
-- OpenAI-compatible chat completions
-- faster-whisper (speech-to-text)
-- OpenCV + MediaPipe (body language tracking)
-
-## Storage
-
-- SQLite (local persistence)
-
----
-
-# ⚙️ Prerequisites
-
-- Node.js 18+
-- Python 3.10+
-- OpenAI API key (or compatible provider)
-
----
-
-## Quick Start On Windows
-
-Use the bootstrap script:
-
-```powershell
-.\setup_windows.ps1
-```
-
-That script:
-
-- creates `.env` from `.env.example` if needed
-- installs Python dependencies
-- installs frontend dependencies
-
-Then open two terminals.
-
-Backend:
-
-```powershell
-python app.py
-```
-
-Frontend:
-
-```powershell
-npm run dev
-```
-
-The frontend runs on `http://localhost:5173` and talks to the backend at `http://localhost:5000`.
-
-Or launch both with:
-
-```powershell
-.\run_local.ps1
-```
-
-## Manual Setup
-
-1. Copy the env template:
+From the repository root, in PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
+python -m pip install -r requirements-render.txt
+npm ci
 ```
 
-2. Set at least:
+Set `GEMINI_API_KEY` and a private `JWT_SECRET` in `.env`. Leave `DATABASE_URL` blank to use SQLite. Flask checks the ignored `.env.local` before `.env` and does not override variables already set by the host.
 
-```env
-OPENAI_API_KEY=your_key_here
-OPENAI_MODEL=gpt-4o-mini
-JWT_SECRET=replace-this-in-production
-```
-
-3. Install backend dependencies:
+Start Flask with the legacy server camera disabled. The frontend uses the browser camera instead:
 
 ```powershell
-python -m pip install -r requirements.txt
-```
-
-4. Install frontend dependencies:
-
-```powershell
-npm install
-```
-
-5. Start the app:
-
-```powershell
+$env:ENABLE_SERVER_CAMERA = "0"
 python app.py
 ```
 
-```powershell
-npm run dev
-```
+In a second terminal, run `npm run dev` and open `http://localhost:8080`. The dev frontend calls Flask at `http://localhost:5000`.
 
-## Environment Variables
+## Deploy on Render
 
-Important backend settings live in [.env.example].
+The Docker build serves React and Flask from one HTTPS URL. Render Free runs the web service and Neon Free Postgres persists accounts and saved chats.
 
-- `OPENAI_API_KEY`: required for AI feedback and question generation
-- `OPENAI_MODEL`: chat model name, default `gpt-4o-mini`
-- `OPENAI_BASE_URL`: optional for OpenRouter, local gateways, or other compatible providers
-- `DATABASE_PATH`: SQLite file path, default `app_data.db`
-- `JWT_SECRET`: used for signup/login tokens
-- `WHISPER_MODEL_SIZE`: `tiny`, `base`, `small`, etc.
-- `WHISPER_DEVICE`: `cpu` by default
-- `WHISPER_COMPUTE_TYPE`: `int8` by default
-- `WHISPER_LANGUAGE`: optional fixed language code
+1. Create a Neon Free project and copy its Postgres connection string with TLS enabled.
+2. Create a Render Blueprint from the branch containing `render.yaml`. Confirm it uses a **Free** web service with **no disk**.
+3. Set `DATABASE_URL` and `GEMINI_API_KEY` in Render, not in GitHub. Render generates `JWT_SECRET`.
+4. Check `/healthz`, then test sign-up, both modes, saved sessions, on-device transcription, and camera tracking.
 
-## Current API Surface
-
-The frontend still uses the same backend routes:
-
-- `/api/signup`
-- `/api/login`
-- `/api/analyze`
-- `/api/chats`
-- `/api/chats/:sessionId`
-- `/api/bodytrack`
-- `/api/bodymetrics`
-
-## Notes
-
-- Voice input requires on-device Web Speech support and a local language pack.
-  If unavailable, type your message. The app never falls back to cloud recognition.
-- SQLite is fine for local development and demos. For multi-user deployment, move persistence to Postgres or another managed database.
-
-## Future Enhancements
-
-- Audio clip upload and analysis
-- Session history and progress tracking
-- More detailed analytics on teaching performance
-- Custom audience personas
-# Deploy on Render
-
-Render serves the React build and Flask API from the same HTTPS URL. Visitors
-do not need Python or FFmpeg. Audio and camera frames stay on the device.
-
-1. Create a Neon Free project and copy its pooled Postgres connection string with TLS enabled.
-2. In Render, create a Blueprint from this GitHub repository and select the branch containing `render.yaml`.
-3. Verify the preview shows a Free web service with no disk. Set `DATABASE_URL` and `GEMINI_API_KEY` in Render, not in GitHub.
-4. Once deployed, verify `/healthz`, then test sign-up, transcription, both coaching modes,
-   saved sessions, and the camera in Presentation mode. Add the live URL to GitHub.
-
-Flask creates the tables in Neon on startup. Existing local SQLite accounts and
-chats are not imported. Local development still uses SQLite if `DATABASE_URL`
-is unset. Render and Neon can sleep when idle. Test on-device speech recognition
-before sharing the URL. Render uses Gemini Flash-Lite for text coaching; check your
-Google AI Studio free-tier quota and avoid submitting sensitive transcripts.
-For local development, Flask reads the ignored `.env.local` before `.env`
-without overriding environment variables set by the host.
+Flask creates the database tables on startup; it does not import local SQLite data. Render and Neon can sleep when idle. Gemini API quotas are separate from hosting.

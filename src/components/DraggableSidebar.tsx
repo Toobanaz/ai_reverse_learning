@@ -15,7 +15,7 @@ export const DraggableSidebar = (props: SidebarProps) => {
   const getSize = () => {
     if (collapsed) return { width: '4rem', height: '4rem' };
     return sidebarPosition === 'left' || sidebarPosition === 'right'
-      ? { width: '16rem', height: '100%' }
+      ? { width: '16rem', height: 'calc(100% - 3.5rem)' }
       : { width: '100%', height: '16rem' };
   };
   
@@ -28,9 +28,9 @@ export const DraggableSidebar = (props: SidebarProps) => {
     };
     
     const positionStyles = {
-      left: { ...baseStyle, left: 0, top: 0, bottom: 0, borderRight: '1px solid var(--sidebar-border)' },
-      right: { ...baseStyle, right: 0, top: 0, bottom: 0, borderLeft: '1px solid var(--sidebar-border)' },
-      top: { ...baseStyle, top: 0, left: 0, right: 0, borderBottom: '1px solid var(--sidebar-border)' },
+      left: { ...baseStyle, left: 0, top: '3.5rem', bottom: 0, borderRight: '1px solid var(--sidebar-border)' },
+      right: { ...baseStyle, right: 0, top: '3.5rem', bottom: 0, borderLeft: '1px solid var(--sidebar-border)' },
+      top: { ...baseStyle, top: '3.5rem', left: 0, right: 0, borderBottom: '1px solid var(--sidebar-border)' },
       bottom: { ...baseStyle, bottom: 0, left: 0, right: 0, borderTop: '1px solid var(--sidebar-border)' },
     };
     
@@ -95,7 +95,7 @@ export const DraggableSidebar = (props: SidebarProps) => {
         <SidebarWrapper />
       </div>
       
-      <div className={`md:hidden fixed inset-y-0 left-0 z-40 w-64 transition-transform duration-300 transform ${
+      <div className={`md:hidden fixed top-14 bottom-0 left-0 z-40 w-64 transition-transform duration-300 transform ${
         mobileOpen ? 'translate-x-0' : '-translate-x-full'
       }`}>
         <SidebarWrapper />

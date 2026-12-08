@@ -1,5 +1,6 @@
 // Dashboard.tsx
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { v4 as uuidv4 } from 'uuid'
 import { DraggableSidebar } from '../components/DraggableSidebar'
 import ChatInterface from '../components/ChatInterface'
@@ -57,7 +58,13 @@ const Dashboard = () => {
   }
 
   return (
-    <div className="flex h-screen">
+    <div className="flex h-dvh flex-col">
+      <header className="z-50 flex h-14 shrink-0 items-center border-b bg-background px-4">
+        <Link to="/" className="rounded-sm text-lg font-bold text-primary hover:underline" aria-label="AI Reverse Learning home">
+          AI Reverse Learning
+        </Link>
+      </header>
+      <div className="flex min-h-0 flex-1">
       <DraggableSidebar
         audienceLevel={audienceLevel}
         mode={mode}
@@ -77,7 +84,7 @@ const Dashboard = () => {
         currentChatId={sessionId}
       />
 
-      <div className="flex-grow flex flex-col" style={getContentStyle()}>
+      <div className="flex min-w-0 flex-grow flex-col" style={getContentStyle()}>
         {savedChats.length > 0 && (
           <select aria-label="Saved sessions" value={savedChats.some(chat => chat.id === sessionId) ? sessionId : ''}
             onChange={event => {
@@ -97,6 +104,7 @@ const Dashboard = () => {
           mode={mode}
           sessionId={sessionId}         // pass it along
         />
+      </div>
       </div>
     </div>
   )

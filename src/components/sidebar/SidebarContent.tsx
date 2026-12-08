@@ -19,7 +19,7 @@ export const SidebarContent = ({
   onNewSession,
 }: SidebarContentProps) => (
   <div className="p-4 overflow-auto">
-    <h2 className="font-semibold mb-4">AI Reverse Learning</h2>
+    <h2 className="font-semibold mb-4">Practice settings</h2>
     
     <Button
       onClick={onNewSession}
