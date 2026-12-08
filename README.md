@@ -1,5 +1,7 @@
 # 🚀 AI Reverse Learning
 
+**[Try the live demo](https://ai-reverse-learning.onrender.com/)**. No installation required. The first load may take about a minute if the free Render service has gone to sleep.
+
 AI Reverse Learning helps you practice explanations and presentations with an AI audience that adapts to **beginner, intermediate, or expert listeners**. It simulates real audience behavior and provides intelligent feedback on your delivery, clarity, and engagement.
 
 ---
